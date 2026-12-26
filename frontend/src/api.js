@@ -310,4 +310,15 @@ export const api = {
   getLeaderboard: (slug) => request(`/r/${slug}/games/leaderboard`),
   submitScore: (slug, body) =>
     request(`/r/${slug}/games/score`, { method: "POST", body: JSON.stringify(body) }),
+
+  getPublicCoupons: (slug) => request(`/r/${slug}/coupons/public`),
+  validateCoupon: (slug, body) =>
+    request(`/r/${slug}/coupons/validate`, { method: "POST", body: JSON.stringify(body) }),
+  getCoupons: (slug) => request(`/r/${slug}/coupons`),
+  createCoupon: (slug, body) =>
+    request(`/r/${slug}/coupons`, { method: "POST", body: JSON.stringify(body) }),
+  updateCoupon: (slug, id, body) =>
+    request(`/r/${slug}/coupons/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
+  deleteCoupon: (slug, id) =>
+    request(`/r/${slug}/coupons/${id}`, { method: "DELETE" }),
 };

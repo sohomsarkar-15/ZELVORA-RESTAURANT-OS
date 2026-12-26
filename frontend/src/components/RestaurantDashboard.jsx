@@ -33,6 +33,7 @@ import {
   Wifi,
   ShieldCheck,
   FileText,
+  Tag,
 } from "lucide-react";
 import { api, connectRealtime, money } from "../api";
 import { QrCodeSvg, downloadQrPng } from "../utils/qr";
@@ -40,7 +41,7 @@ import { normalizeDishImageSource, getTimeGreeting } from "../utils/foodArt";
 import MoveableMenu from "./MoveableMenu";
 import WaiterConsole from "./WaiterConsole";
 import KitchenConsole from "./KitchenConsole";
-import { AppOwnerHub, InventoryModule, CrmReservationsAiModule } from "./OperationsModules";
+import { AppOwnerHub, InventoryModule, CrmReservationsAiModule, CouponsOffersModule } from "./OperationsModules";
 import { LedgerPnLModule, StaffHrSuite } from "./LedgerAndPayrollHub";
 import { ZelvoraMark } from "./ZelvoraLogo";
 import { downloadReceiptPdf, viewReceiptPdf } from "../utils/pdfReceipt";
@@ -53,6 +54,7 @@ const ALL_TABS = [
   { id: "Live orders", icon: ShoppingBag, roles: ["SUPER_ADMIN", "OWNER", "MANAGER", "WAITER", "CASHIER"] },
   { id: "Floor & QR", icon: QrCode, roles: ["SUPER_ADMIN", "OWNER", "MANAGER", "WAITER", "CASHIER"] },
   { id: "Menu engine", icon: UtensilsCrossed, roles: ["SUPER_ADMIN", "OWNER", "MANAGER", "CHEF", "INVENTORY_MANAGER"] },
+  { id: "Coupons & Offers", icon: Tag, roles: ["SUPER_ADMIN", "OWNER", "MANAGER"] },
   { id: "Inventory", icon: Package, roles: ["SUPER_ADMIN", "OWNER", "MANAGER", "INVENTORY_MANAGER", "CHEF"] },
   { id: "Staff & Audit", icon: Users, roles: ["SUPER_ADMIN", "OWNER", "MANAGER"] },
   { id: "CRM & AI", icon: Sparkles, roles: ["SUPER_ADMIN", "OWNER", "MANAGER", "WAITER"] },
@@ -1004,6 +1006,17 @@ export default function RestaurantDashboard({
                 }}
               />
             </section>
+          )}
+
+          {/* ---------------- COUPONS & OFFERS ---------------- */}
+          {page === "Coupons & Offers" && (
+            <CouponsOffersModule
+              restaurant={restaurant}
+              slug={slug}
+              symbol={symbol}
+              onRestaurantUpdated={onRestaurantUpdated}
+              notify={notify}
+            />
           )}
 
           {/* ---------------- INVENTORY ---------------- */}

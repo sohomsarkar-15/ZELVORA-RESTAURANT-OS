@@ -84,7 +84,7 @@ function OrderStatusBanner({ order }) {
 }
 
 // ---------------- GAME 1: CHEF CATCH (Vector Canvas) ----------------
-function ChefCatchGame({ onFinish }) {
+function ChefCatchGame({ onFinish, rewardHint = "" }) {
   const canvasRef = useRef(null);
   const [running, setRunning] = useState(false);
   const [score, setScore] = useState(0);
@@ -337,11 +337,7 @@ function ChefCatchGame({ onFinish }) {
               <>
                 <h4>Service Complete · Score {score}</h4>
                 <p>
-                  {score >= 200
-                    ? "Privilege unlocked: ZELVORA10 (10% off)"
-                    : score >= 100
-                    ? "Privilege unlocked: CHEF50 (₹50 off)"
-                    : "Reach 100+ points to unlock a dining reward."}
+                  {rewardHint || "Great round! Play again anytime while your meal is freshly prepared."}
                 </p>
               </>
             ) : (
@@ -541,20 +537,31 @@ export default function WaitTimeGames({
   tableLabel = "T01",
   customerName = "Table Guest",
   activeOrder = null,
+  publicOffers = null,
   onApplyReward,
 }) {
   const [gameTab, setGameTab] = useState("catch");
   const [leaderboard, setLeaderboard] = useState([]);
   const [unlockedCode, setUnlockedCode] = useState("");
+  const [unlockedTitle, setUnlockedTitle] = useState("");
+  const [offers, setOffers] = useState(publicOffers || { game_rewards_enabled: false, game_rewards: [] });
 
   const loadBoard = async () => {
     try {
-      const rows = await api.getLeaderboard(slug);
+      const [rows, pub] = await Promise.all([
+        api.getLeaderboard(slug),
+        publicOffers ? Promise.resolve(publicOffers) : api.getPublicCoupons(slug).catch(() => null),
+      ]);
       setLeaderboard(rows);
+      if (pub) setOffers(pub);
     } catch {
       // ignore
     }
   };
+
+  useEffect(() => {
+    if (publicOffers) setOffers(publicOffers);
+  }, [publicOffers]);
 
   useEffect(() => {
     if (slug) loadBoard();
@@ -570,12 +577,20 @@ export default function WaitTimeGames({
       });
       if (saved.reward_code) {
         setUnlockedCode(saved.reward_code);
+        setUnlockedTitle(saved.reward_title || "");
       }
       loadBoard();
     } catch {
       // ignore
     }
   };
+
+  const gameRewardsActive = Boolean(offers?.game_rewards_enabled) && (offers?.game_rewards || []).length > 0;
+  const rewardSummaryText = gameRewardsActive
+    ? offers.game_rewards
+        .map((c) => `${c.min_game_score}+ pts → ${c.code} (${c.discount_type === "FLAT" ? `₹${c.discount_value}` : `${c.discount_value}%`} off)`)
+        .join(" · ")
+    : "";
 
   return (
     <div className="arcade-shell">
@@ -586,7 +601,9 @@ export default function WaitTimeGames({
           <span className="eyebrow">TABLE {tableLabel} · LOUNGE ARCADE</span>
           <h2>Enjoy while your course is prepared</h2>
           <p>
-            Reach 100+ points for <b>CHEF50</b> (₹50 off) or 200+ points for <b>ZELVORA10</b> (10% off).
+            {gameRewardsActive
+              ? <>Unlockable rewards: <b>{rewardSummaryText}</b></>
+              : "Play mini-games & climb the table leaderboard while your meal is freshly prepared."}
           </p>
         </div>
         {unlockedCode && (
@@ -594,7 +611,7 @@ export default function WaitTimeGames({
             <Gift size={18} />
             <div>
               <small>UNLOCKED PRIVILEGE</small>
-              <b>{unlockedCode}</b>
+              <b>{unlockedCode} {unlockedTitle ? `· ${unlockedTitle}` : ""}</b>
             </div>
             {onApplyReward && (
               <button type="button" className="btn primary compact" onClick={() => onApplyReward(unlockedCode)}>
@@ -621,7 +638,7 @@ export default function WaitTimeGames({
       </div>
 
       <div className="arcade-body">
-        {gameTab === "catch" && <ChefCatchGame onFinish={handleFinish} />}
+        {gameTab === "catch" && <ChefCatchGame onFinish={handleFinish} rewardHint={rewardSummaryText} />}
         {gameTab === "memory" && <SpiceMatchGame onFinish={handleFinish} />}
         {gameTab === "trivia" && <FoodieTriviaGame onFinish={handleFinish} />}
         {gameTab === "board" && (

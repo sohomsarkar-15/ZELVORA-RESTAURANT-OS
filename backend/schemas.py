@@ -49,6 +49,7 @@ class RestaurantSettingsUpdate(BaseModel):
     currency_symbol: Optional[str] = None
     allow_cancel_after_kitchen: Optional[bool] = None
     require_manager_clean_verify: Optional[bool] = None
+    game_rewards_enabled: Optional[bool] = None
 
 
 class BranchCreate(BaseModel):
@@ -356,3 +357,34 @@ class GameScoreCreate(BaseModel):
     player_name: str = "Table Guest"
     game_name: str
     score: int = Field(ge=0)
+
+
+class CouponCreate(BaseModel):
+    code: str = Field(min_length=2, max_length=40)
+    title: str = Field(default="Special Offer", max_length=120)
+    discount_type: str = "PERCENT"  # PERCENT or FLAT
+    discount_value: float = Field(gt=0)
+    max_discount: float = Field(default=0.0, ge=0)
+    min_order_amount: float = Field(default=0.0, ge=0)
+    is_active: bool = True
+    is_game_reward: bool = False
+    min_game_score: int = Field(default=100, ge=0)
+    expires_on: str = ""
+
+
+class CouponUpdate(BaseModel):
+    code: Optional[str] = Field(default=None, min_length=2, max_length=40)
+    title: Optional[str] = Field(default=None, max_length=120)
+    discount_type: Optional[str] = None
+    discount_value: Optional[float] = Field(default=None, gt=0)
+    max_discount: Optional[float] = Field(default=None, ge=0)
+    min_order_amount: Optional[float] = Field(default=None, ge=0)
+    is_active: Optional[bool] = None
+    is_game_reward: Optional[bool] = None
+    min_game_score: Optional[int] = Field(default=None, ge=0)
+    expires_on: Optional[str] = None
+
+
+class CouponValidateRequest(BaseModel):
+    code: str = Field(min_length=1, max_length=40)
+    subtotal: float = Field(default=0.0, ge=0)

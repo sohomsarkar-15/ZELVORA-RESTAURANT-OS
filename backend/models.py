@@ -36,6 +36,7 @@ class Restaurant(Base):
     logo_emoji = Column(String(12), default="Z")
     allow_cancel_after_kitchen = Column(Boolean, default=False)
     require_manager_clean_verify = Column(Boolean, default=True)
+    game_rewards_enabled = Column(Boolean, default=False)
     created_at = Column(DateTime, default=datetime.now)
 
 
@@ -437,4 +438,23 @@ class GameScore(Base):
     game_name = Column(String(50), nullable=False)
     score = Column(Integer, default=0)
     reward_code = Column(String(40), default="")
+    created_at = Column(DateTime, default=datetime.now)
+
+
+class Coupon(Base):
+    __tablename__ = "coupons"
+    __table_args__ = (UniqueConstraint("restaurant_id", "code", name="uq_restaurant_coupon_code"),)
+    id = Column(Integer, primary_key=True, index=True)
+    restaurant_id = Column(Integer, ForeignKey("restaurants.id"), nullable=False, index=True)
+    code = Column(String(40), nullable=False, index=True)
+    title = Column(String(120), default="Special Discount")
+    discount_type = Column(String(20), default="PERCENT")  # PERCENT, FLAT
+    discount_value = Column(Float, nullable=False, default=10.0)
+    max_discount = Column(Float, default=0.0)  # 0 means no upper cap
+    min_order_amount = Column(Float, default=0.0)
+    is_active = Column(Boolean, default=True, nullable=False)
+    is_game_reward = Column(Boolean, default=False, nullable=False)
+    min_game_score = Column(Integer, default=100, nullable=False)
+    usage_count = Column(Integer, default=0, nullable=False)
+    expires_on = Column(String(20), default="")
     created_at = Column(DateTime, default=datetime.now)

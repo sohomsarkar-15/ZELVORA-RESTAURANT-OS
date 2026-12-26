@@ -22,6 +22,8 @@ import {
   Eye,
   Store,
   LogOut,
+  Tag,
+  Gamepad2,
 } from "lucide-react";
 import { api, money } from "../api";
 
@@ -1140,6 +1142,232 @@ export function CrmReservationsAiModule({
             ))}
           </section>
         )}
+      </div>
+    </div>
+  );
+}
+
+// ---------------- OWNER CUSTOM COUPONS & GAME REWARD CONTROLS ----------------
+export function CouponsOffersModule({ restaurant, slug, symbol = "₹", onRestaurantUpdated, notify }) {
+  const [coupons, setCoupons] = useState([]);
+  const [gameRewardsEnabled, setGameRewardsEnabled] = useState(Boolean(restaurant?.game_rewards_enabled));
+  const [loading, setLoading] = useState(false);
+  const [form, setForm] = useState({
+    code: "",
+    title: "",
+    discount_type: "PERCENT",
+    discount_value: "10",
+    max_discount: "0",
+    min_order_amount: "0",
+    expires_on: "",
+    is_game_reward: false,
+    min_game_score: "150",
+  });
+
+  const loadCoupons = async () => {
+    setLoading(true);
+    try {
+      const res = await api.getCoupons(slug);
+      setCoupons(res.coupons || []);
+      setGameRewardsEnabled(Boolean(res.game_rewards_enabled));
+    } catch (ex) {
+      notify(ex.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    loadCoupons();
+  }, [slug]);
+
+  const toggleGameRewards = async () => {
+    try {
+      const next = !gameRewardsEnabled;
+      const updated = await api.updateSettings(slug, { game_rewards_enabled: next });
+      setGameRewardsEnabled(next);
+      onRestaurantUpdated && onRestaurantUpdated(updated);
+      notify(next ? "Wait-Time Game Rewards enabled" : "Wait-Time Game Rewards turned OFF (Fun play only)");
+    } catch (ex) {
+      notify(ex.message);
+    }
+  };
+
+  const handleCreate = async (e) => {
+    e.preventDefault();
+    try {
+      await api.createCoupon(slug, {
+        code: form.code.trim().toUpperCase(),
+        title: form.title.trim() || `${form.discount_value}${form.discount_type === "PERCENT" ? "%" : symbol} Off`,
+        discount_type: form.discount_type,
+        discount_value: Number(form.discount_value),
+        max_discount: Number(form.max_discount || 0),
+        min_order_amount: Number(form.min_order_amount || 0),
+        expires_on: form.expires_on,
+        is_active: true,
+        is_game_reward: Boolean(form.is_game_reward),
+        min_game_score: Number(form.min_game_score || 100),
+      });
+      setForm({
+        code: "",
+        title: "",
+        discount_type: "PERCENT",
+        discount_value: "10",
+        max_discount: "0",
+        min_order_amount: "0",
+        expires_on: "",
+        is_game_reward: false,
+        min_game_score: "150",
+      });
+      notify("Custom coupon created");
+      loadCoupons();
+    } catch (ex) {
+      notify(ex.message);
+    }
+  };
+
+  return (
+    <div style={{ display: "grid", gap: 16 }}>
+      <section className="panel">
+        <div className="panel-head">
+          <div>
+            <span className="eyebrow">OPTIONAL GAMING REWARDS CONTROL</span>
+            <h3><Gamepad2 size={17} style={{ verticalAlign: "middle", marginRight: 7 }} />Wait-Time Lounge Game Coupons</h3>
+            <p>Decide whether playing mini-games unlocks a discount coupon or stays purely for guest entertainment.</p>
+          </div>
+          <button
+            type="button"
+            className={`btn ${gameRewardsEnabled ? "primary" : "secondary"}`}
+            onClick={toggleGameRewards}
+          >
+            <Power size={14} /> {gameRewardsEnabled ? "Game Rewards: ON (Click to Turn OFF)" : "Game Rewards: OFF (Click to Enable)"}
+          </button>
+        </div>
+        <small style={{ color: "var(--text-secondary)" }}>
+          {gameRewardsEnabled
+            ? "Enabled: Guests who reach the score target unlock any active coupon marked as 'Game Reward' below."
+            : "Disabled: Guests enjoy all Wait-Time Arcade games for fun & leaderboard scores, with zero automatic discount coupons."}
+        </small>
+      </section>
+
+      <div className="dashboard-grid">
+        <section className="panel">
+          <div className="panel-head">
+            <div>
+              <h3>Create Custom Discount Coupon</h3>
+              <p>Create any % or flat discount code — or leave empty to offer no coupons</p>
+            </div>
+            <Tag size={17} color="#D8B786" />
+          </div>
+          <form className="reg-form-grid" onSubmit={handleCreate}>
+            <label>
+              Coupon Code *
+              <input required placeholder="e.g., FEAST20 or SAVE100" value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value.toUpperCase() })} />
+            </label>
+            <label>
+              Offer Title
+              <input placeholder="e.g., Weekend Special" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} />
+            </label>
+            <label>
+              Discount Type *
+              <select value={form.discount_type} onChange={(e) => setForm({ ...form, discount_type: e.target.value })}>
+                <option value="PERCENT">Percentage (% Off)</option>
+                <option value="FLAT">Flat Amount ({symbol} Off)</option>
+              </select>
+            </label>
+            <label>
+              Discount Value ({form.discount_type === "PERCENT" ? "%" : symbol}) *
+              <input required type="number" min="1" max={form.discount_type === "PERCENT" ? 100 : 100000} step="0.5" value={form.discount_value} onChange={(e) => setForm({ ...form, discount_value: e.target.value })} />
+            </label>
+            <label>
+              Max Discount Cap ({symbol}, 0 = No cap)
+              <input type="number" min="0" step="1" value={form.max_discount} onChange={(e) => setForm({ ...form, max_discount: e.target.value })} />
+            </label>
+            <label>
+              Minimum Order ({symbol}, 0 = Any order)
+              <input type="number" min="0" step="1" value={form.min_order_amount} onChange={(e) => setForm({ ...form, min_order_amount: e.target.value })} />
+            </label>
+            <label>
+              Expiry Date (Optional)
+              <input type="date" value={form.expires_on} onChange={(e) => setForm({ ...form, expires_on: e.target.value })} />
+            </label>
+            <label>
+              Min Game Score (if Game Reward)
+              <input type="number" min="0" step="10" disabled={!form.is_game_reward} value={form.min_game_score} onChange={(e) => setForm({ ...form, min_game_score: e.target.value })} />
+            </label>
+            <label className="full-span" style={{ display: "flex", alignItems: "center", gap: 10, cursor: "pointer" }}>
+              <input type="checkbox" style={{ width: 16, height: 16 }} checked={form.is_game_reward} onChange={(e) => setForm({ ...form, is_game_reward: e.target.checked })} />
+              <span>Allow guests to unlock this coupon by playing Wait-Time Lounge Games</span>
+            </label>
+            <button type="submit" className="btn primary full-span"><Plus size={14} /> Create Coupon</button>
+          </form>
+        </section>
+
+        <section className="panel">
+          <div className="panel-head">
+            <div>
+              <h3>Active &amp; Saved Coupons ({coupons.length})</h3>
+              <p>{loading ? "Refreshing..." : "Pause, toggle game reward eligibility, or delete any coupon anytime"}</p>
+            </div>
+          </div>
+          {coupons.map((c) => (
+            <div className="activity-row" key={c.id} style={{ alignItems: "flex-start" }}>
+              <div className="order-icon"><Tag size={15} /></div>
+              <div className="activity-info">
+                <b>
+                  {c.code} · {c.discount_type === "FLAT" ? money(c.discount_value, symbol) : `${c.discount_value}%`} OFF{" "}
+                  <span className="source-tag">{c.is_active ? "ACTIVE" : "PAUSED"}</span>{" "}
+                  {c.is_game_reward && <span className="live-pill">GAME ≥ {c.min_game_score} PTS</span>}
+                </b>
+                <small>
+                  {c.title} · Min order: {money(c.min_order_amount, symbol)}
+                  {c.max_discount > 0 ? ` · Max disc: ${money(c.max_discount, symbol)}` : ""}
+                  {c.expires_on ? ` · Expires: ${c.expires_on}` : " · No expiry"} · Used {c.usage_count}×
+                </small>
+              </div>
+              <div className="order-controls" style={{ flexWrap: "wrap" }}>
+                <button
+                  type="button"
+                  className="btn secondary compact"
+                  onClick={async () => {
+                    await api.updateCoupon(slug, c.id, { is_game_reward: !c.is_game_reward });
+                    notify(c.is_game_reward ? `${c.code} removed from Game Rewards` : `${c.code} added to Game Rewards`);
+                    loadCoupons();
+                  }}
+                >
+                  <Gamepad2 size={13} /> {c.is_game_reward ? "Unlink Game" : "Link Game"}
+                </button>
+                <button
+                  type="button"
+                  className="btn secondary compact"
+                  onClick={async () => {
+                    await api.updateCoupon(slug, c.id, { is_active: !c.is_active });
+                    notify(c.is_active ? `${c.code} paused` : `${c.code} activated`);
+                    loadCoupons();
+                  }}
+                >
+                  {c.is_active ? "Pause" : "Activate"}
+                </button>
+                <button
+                  type="button"
+                  className="btn secondary compact danger"
+                  onClick={async () => {
+                    await api.deleteCoupon(slug, c.id);
+                    notify(`Coupon ${c.code} deleted`);
+                    loadCoupons();
+                  }}
+                >
+                  <Trash2 size={13} /> Delete
+                </button>
+              </div>
+            </div>
+          ))}
+          {!coupons.length && (
+            <div className="empty">
+              No discount coupons configured. Guests pay full menu price with zero discounts until you add one.
+            </div>
+          )}
+        </section>
       </div>
     </div>
   );

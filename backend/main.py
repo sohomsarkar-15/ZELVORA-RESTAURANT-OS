@@ -37,6 +37,7 @@ from models import (
     Expense,
     DailyClosing,
     GameScore,
+    Coupon,
 )
 from schemas import (
     RestaurantRegister,
@@ -76,6 +77,9 @@ from schemas import (
     ExpenseCreate,
     ClosingCreate,
     GameScoreCreate,
+    CouponCreate,
+    CouponUpdate,
+    CouponValidateRequest,
 )
 from auth import (
     AuthActor,
@@ -102,12 +106,14 @@ def ensure_schema():
     Base.metadata.create_all(bind=engine)
     is_sqlite = engine.dialect.name == "sqlite"
     bool_true = "1" if is_sqlite else "TRUE"
+    bool_false = "0" if is_sqlite else "FALSE"
     migrations = {
         "restaurants": {
             "is_active": f"BOOLEAN NOT NULL DEFAULT {bool_true}",
             "suspended_reason": "VARCHAR(500) NOT NULL DEFAULT ''",
             "plan_tier": "VARCHAR(40) NOT NULL DEFAULT 'Pro'",
             "token_version": "INTEGER NOT NULL DEFAULT 1",
+            "game_rewards_enabled": f"BOOLEAN NOT NULL DEFAULT {bool_false}",
         },
         "staff_accounts": {
             "token_version": "INTEGER NOT NULL DEFAULT 1",
@@ -155,6 +161,7 @@ def ensure_schema():
                     )
         if "restaurants" in inspector.get_table_names():
             conn.execute(text(f"UPDATE restaurants SET is_active = {bool_true} WHERE is_active IS NULL"))
+            conn.execute(text(f"UPDATE restaurants SET game_rewards_enabled = {bool_false} WHERE game_rewards_enabled IS NULL"))
             conn.execute(
                 text("UPDATE restaurants SET plan_tier = 'Pro' WHERE plan_tier IS NULL OR plan_tier = ''")
             )
@@ -258,6 +265,7 @@ def serialize_restaurant(r: Restaurant, include_private: bool = True) -> dict:
         "logo_emoji": r.logo_emoji,
         "allow_cancel_after_kitchen": r.allow_cancel_after_kitchen,
         "require_manager_clean_verify": r.require_manager_clean_verify,
+        "game_rewards_enabled": bool(r.game_rewards_enabled),
         "is_active": bool(True if r.is_active is None else r.is_active),
         "plan_tier": r.plan_tier,
         "created_at": r.created_at.isoformat() if r.created_at else None,
@@ -655,6 +663,32 @@ def seed_restaurant_data(db: Session, restaurant: Restaurant, menu_rows: list, t
             amount=1450,
         ))
         db.add(GameScore(restaurant_id=restaurant.id, table_label="T05", player_name="Priya", game_name="Chef Catch", score=240, reward_code="ZELVORA10"))
+        db.add_all([
+            Coupon(
+                restaurant_id=restaurant.id,
+                code="ZELVORA10",
+                title="10% Signature Privilege",
+                discount_type="PERCENT",
+                discount_value=10.0,
+                max_discount=150.0,
+                min_order_amount=300.0,
+                is_active=True,
+                is_game_reward=True,
+                min_game_score=200,
+            ),
+            Coupon(
+                restaurant_id=restaurant.id,
+                code="CHEF50",
+                title="Flat 50 Off Dining Reward",
+                discount_type="FLAT",
+                discount_value=50.0,
+                max_discount=0.0,
+                min_order_amount=250.0,
+                is_active=True,
+                is_game_reward=True,
+                min_game_score=100,
+            ),
+        ])
 
     db.commit()
 
@@ -674,6 +708,7 @@ def seed(db: Session):
             accent_color="#C9824A",
             gst_rate=5.0,
             logo_emoji="O",
+            game_rewards_enabled=True,
         )
         r2 = Restaurant(
             name="SAFFRON & SILK",
@@ -688,6 +723,7 @@ def seed(db: Session):
             accent_color="#D8B786",
             gst_rate=5.0,
             logo_emoji="S",
+            game_rewards_enabled=True,
         )
         db.add_all([r1, r2])
         db.flush()
@@ -1388,6 +1424,7 @@ def admin_delete_restaurant(
     db.query(Expense).filter_by(restaurant_id=restaurant.id).delete(synchronize_session=False)
     db.query(DailyClosing).filter_by(restaurant_id=restaurant.id).delete(synchronize_session=False)
     db.query(GameScore).filter_by(restaurant_id=restaurant.id).delete(synchronize_session=False)
+    db.query(Coupon).filter_by(restaurant_id=restaurant.id).delete(synchronize_session=False)
     db.query(StaffAttendance).filter_by(restaurant_id=restaurant.id).delete(synchronize_session=False)
     db.query(StaffSalaryPayment).filter_by(restaurant_id=restaurant.id).delete(synchronize_session=False)
     db.query(StaffAccount).filter_by(restaurant_id=restaurant.id).delete(synchronize_session=False)
@@ -2308,12 +2345,13 @@ def create_order(data: OrderCreate, slug: str | None = None, restaurant: str | N
 
     code = (data.reward_code or "").strip().upper()
     discount = 0.0
-    if code in {"ZELVORA10", "ZAICA10"}:
-        discount = min(round(subtotal * 0.10, 2), 150.0)
-    elif code == "CHEF50":
-        discount = min(50.0, subtotal)
-    elif code == "WELCOME5":
-        discount = round(subtotal * 0.05, 2)
+    applied_coupon = None
+    if code:
+        applied_coupon, discount, err_msg = evaluate_coupon_discount(db, r.id, code, subtotal)
+        if err_msg:
+            raise HTTPException(400, err_msg)
+        if applied_coupon:
+            applied_coupon.usage_count = (applied_coupon.usage_count or 0) + 1
 
     taxable = max(0.0, subtotal - discount)
     service_charge = round(taxable * ((r.service_charge_rate or 0) / 100.0), 2) if order_type == "DINE_IN" else 0.0
@@ -2780,10 +2818,25 @@ def get_leaderboard(slug: str, db: Session = Depends(get_db)):
 def submit_game_score(slug: str, data: GameScoreCreate, db: Session = Depends(get_db)):
     r = resolve_restaurant(db, slug)
     reward = ""
-    if data.score >= 200:
-        reward = "ZELVORA10"
-    elif data.score >= 100:
-        reward = "CHEF50"
+    unlocked_coupon = None
+    if r.game_rewards_enabled:
+        today_str = date.today().isoformat()
+        game_coupons = (
+            db.query(Coupon)
+            .filter(
+                Coupon.restaurant_id == r.id,
+                Coupon.is_active == True,
+                Coupon.is_game_reward == True,
+                Coupon.min_game_score <= data.score,
+            )
+            .order_by(Coupon.min_game_score.desc(), Coupon.discount_value.desc())
+            .all()
+        )
+        for c in game_coupons:
+            if not c.expires_on or c.expires_on >= today_str:
+                unlocked_coupon = c
+                reward = c.code
+                break
     row = GameScore(
         restaurant_id=r.id,
         table_label=data.table_label,
@@ -2795,7 +2848,196 @@ def submit_game_score(slug: str, data: GameScoreCreate, db: Session = Depends(ge
     db.add(row)
     db.commit()
     db.refresh(row)
-    return row
+    return {
+        "id": row.id,
+        "restaurant_id": row.restaurant_id,
+        "table_label": row.table_label,
+        "player_name": row.player_name,
+        "game_name": row.game_name,
+        "score": row.score,
+        "reward_code": row.reward_code,
+        "reward_title": unlocked_coupon.title if unlocked_coupon else "",
+        "created_at": row.created_at.isoformat() if row.created_at else None,
+    }
+
+
+# -------------------- OWNER COUPONS & CUSTOM DISCOUNT OFFERS --------------------
+
+def serialize_coupon(c: Coupon) -> dict:
+    return {
+        "id": c.id,
+        "code": c.code,
+        "title": c.title or "",
+        "discount_type": (c.discount_type or "PERCENT").upper(),
+        "discount_value": float(c.discount_value or 0),
+        "max_discount": float(c.max_discount or 0),
+        "min_order_amount": float(c.min_order_amount or 0),
+        "is_active": bool(c.is_active),
+        "is_game_reward": bool(c.is_game_reward),
+        "min_game_score": int(c.min_game_score or 0),
+        "usage_count": int(c.usage_count or 0),
+        "expires_on": c.expires_on or "",
+        "created_at": c.created_at.isoformat() if c.created_at else None,
+    }
+
+
+def evaluate_coupon_discount(db: Session, restaurant_id: int, code: str, subtotal: float) -> tuple[Coupon | None, float, str]:
+    clean_code = (code or "").strip().upper()
+    if not clean_code:
+        return None, 0.0, ""
+    coupon = db.query(Coupon).filter_by(restaurant_id=restaurant_id, code=clean_code).first()
+    if not coupon:
+        return None, 0.0, f"Coupon '{clean_code}' is not valid for this restaurant."
+    if not coupon.is_active:
+        return None, 0.0, f"Coupon '{clean_code}' is currently paused by the restaurant."
+    today_str = date.today().isoformat()
+    if coupon.expires_on and coupon.expires_on < today_str:
+        return None, 0.0, f"Coupon '{clean_code}' expired on {coupon.expires_on}."
+    min_order = float(coupon.min_order_amount or 0)
+    if subtotal < min_order:
+        return None, 0.0, f"Minimum order of {min_order:.0f} required for coupon '{clean_code}'."
+    dtype = (coupon.discount_type or "PERCENT").upper()
+    val = float(coupon.discount_value or 0)
+    if dtype == "FLAT":
+        disc = min(subtotal, val)
+    else:
+        disc = round(subtotal * (val / 100.0), 2)
+        if coupon.max_discount and coupon.max_discount > 0:
+            disc = min(disc, float(coupon.max_discount))
+    return coupon, round(max(0.0, min(disc, subtotal)), 2), ""
+
+
+@app.get("/api/r/{slug}/coupons/public")
+def get_public_coupons(slug: str, db: Session = Depends(get_db)):
+    r = resolve_restaurant(db, slug)
+    today_str = date.today().isoformat()
+    rows = (
+        db.query(Coupon)
+        .filter(Coupon.restaurant_id == r.id, Coupon.is_active == True)
+        .order_by(Coupon.is_game_reward.desc(), Coupon.id.desc())
+        .all()
+    )
+    valid = [serialize_coupon(c) for c in rows if not c.expires_on or c.expires_on >= today_str]
+    game_rewards = [c for c in valid if c["is_game_reward"]] if r.game_rewards_enabled else []
+    return {
+        "game_rewards_enabled": bool(r.game_rewards_enabled),
+        "coupons": valid,
+        "game_rewards": sorted(game_rewards, key=lambda x: x["min_game_score"]),
+    }
+
+
+@app.post("/api/r/{slug}/coupons/validate")
+def validate_coupon(slug: str, data: CouponValidateRequest, db: Session = Depends(get_db)):
+    r = resolve_restaurant(db, slug)
+    coupon, discount, err_msg = evaluate_coupon_discount(db, r.id, data.code, data.subtotal)
+    if err_msg:
+        raise HTTPException(400, err_msg)
+    return {
+        "valid": True,
+        "discount": discount,
+        "coupon": serialize_coupon(coupon),
+    }
+
+
+@app.get("/api/r/{slug}/coupons")
+def list_coupons(slug: str, actor: AuthActor = Depends(get_current_actor), db: Session = Depends(get_db)):
+    r = require_restaurant_access(slug, actor, {"SUPER_ADMIN", "OWNER", "MANAGER", "CASHIER"}, db)
+    rows = db.query(Coupon).filter_by(restaurant_id=r.id).order_by(Coupon.id.desc()).all()
+    return {
+        "game_rewards_enabled": bool(r.game_rewards_enabled),
+        "coupons": [serialize_coupon(c) for c in rows],
+    }
+
+
+@app.post("/api/r/{slug}/coupons")
+def create_coupon(
+    slug: str,
+    data: CouponCreate,
+    actor: AuthActor = Depends(get_current_actor),
+    db: Session = Depends(get_db),
+):
+    r = require_restaurant_access(slug, actor, {"SUPER_ADMIN", "OWNER", "MANAGER"}, db)
+    clean_code = re.sub(r"[^A-Z0-9_-]", "", data.code.strip().upper())
+    if len(clean_code) < 2:
+        raise HTTPException(400, "Coupon code must contain at least 2 letters or numbers.")
+    dtype = data.discount_type.strip().upper()
+    if dtype not in {"PERCENT", "FLAT"}:
+        raise HTTPException(400, "Discount type must be PERCENT or FLAT.")
+    if dtype == "PERCENT" and data.discount_value > 100:
+        raise HTTPException(400, "Percentage discount cannot exceed 100%.")
+    if db.query(Coupon).filter_by(restaurant_id=r.id, code=clean_code).first():
+        raise HTTPException(409, f"Coupon code '{clean_code}' already exists.")
+    c = Coupon(
+        restaurant_id=r.id,
+        code=clean_code,
+        title=data.title.strip() or f"{data.discount_value:g} Off",
+        discount_type=dtype,
+        discount_value=float(data.discount_value),
+        max_discount=float(data.max_discount or 0),
+        min_order_amount=float(data.min_order_amount or 0),
+        is_active=bool(data.is_active),
+        is_game_reward=bool(data.is_game_reward),
+        min_game_score=int(data.min_game_score or 0),
+        expires_on=data.expires_on.strip()[:10],
+    )
+    db.add(c)
+    append_audit(db, r.id, actor.name, actor.role, "COUPON_CREATED", "Coupon", clean_code, f"{dtype} {c.discount_value}")
+    db.commit()
+    db.refresh(c)
+    return serialize_coupon(c)
+
+
+@app.patch("/api/r/{slug}/coupons/{coupon_id}")
+def update_coupon(
+    slug: str,
+    coupon_id: int,
+    data: CouponUpdate,
+    actor: AuthActor = Depends(get_current_actor),
+    db: Session = Depends(get_db),
+):
+    r = require_restaurant_access(slug, actor, {"SUPER_ADMIN", "OWNER", "MANAGER"}, db)
+    c = db.query(Coupon).filter_by(id=coupon_id, restaurant_id=r.id).first()
+    if not c:
+        raise HTTPException(404, "Coupon not found.")
+    updates = data.model_dump(exclude_unset=True)
+    if "code" in updates:
+        clean_code = re.sub(r"[^A-Z0-9_-]", "", updates["code"].strip().upper())
+        if len(clean_code) < 2:
+            raise HTTPException(400, "Coupon code must contain at least 2 characters.")
+        if db.query(Coupon).filter(Coupon.restaurant_id == r.id, Coupon.code == clean_code, Coupon.id != c.id).first():
+            raise HTTPException(409, f"Coupon code '{clean_code}' already exists.")
+        updates["code"] = clean_code
+    if "discount_type" in updates:
+        dtype = updates["discount_type"].strip().upper()
+        if dtype not in {"PERCENT", "FLAT"}:
+            raise HTTPException(400, "Discount type must be PERCENT or FLAT.")
+        updates["discount_type"] = dtype
+    for k, v in updates.items():
+        setattr(c, k, v)
+    if (c.discount_type or "").upper() == "PERCENT" and float(c.discount_value or 0) > 100:
+        raise HTTPException(400, "Percentage discount cannot exceed 100%.")
+    append_audit(db, r.id, actor.name, actor.role, "COUPON_UPDATED", "Coupon", c.code, f"Active={c.is_active}, GameReward={c.is_game_reward}")
+    db.commit()
+    db.refresh(c)
+    return serialize_coupon(c)
+
+
+@app.delete("/api/r/{slug}/coupons/{coupon_id}")
+def delete_coupon(
+    slug: str,
+    coupon_id: int,
+    actor: AuthActor = Depends(get_current_actor),
+    db: Session = Depends(get_db),
+):
+    r = require_restaurant_access(slug, actor, {"SUPER_ADMIN", "OWNER", "MANAGER"}, db)
+    c = db.query(Coupon).filter_by(id=coupon_id, restaurant_id=r.id).first()
+    if not c:
+        raise HTTPException(404, "Coupon not found.")
+    code = c.code
+    db.delete(c)
+    append_audit(db, r.id, actor.name, actor.role, "COUPON_DELETED", "Coupon", code, "Removed by owner/manager")
+    db.commit()
+    return {"ok": True, "deleted": True, "id": coupon_id}
 
 
 # -------------------- EXPENSES, ANALYTICS, AI & DAILY CLOSING --------------------

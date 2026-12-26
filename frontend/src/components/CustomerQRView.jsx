@@ -65,6 +65,8 @@ export default function CustomerQRView({ slug, tableLabel = "T01", qrToken = "",
   const [packagingPref, setPackagingPref] = useState("Eco Biodegradable Box");
   const [notes, setNotes] = useState("");
   const [rewardCode, setRewardCode] = useState("");
+  const [publicOffers, setPublicOffers] = useState({ game_rewards_enabled: false, coupons: [], game_rewards: [] });
+  const [couponError, setCouponError] = useState("");
 
   const [fbForm, setFbForm] = useState({ rating: 5, category: "Food", comment: "" });
   const [amenityNote, setAmenityNote] = useState("");
@@ -89,25 +91,29 @@ export default function CustomerQRView({ slug, tableLabel = "T01", qrToken = "",
     setLoading(true);
     async function load() {
       try {
+        const pubPromise = api.getPublicCoupons(slug).catch(() => null);
         if (isTakeaway) {
-          const [r, m] = await Promise.all([api.getRestaurant(slug), api.getMenu(slug)]);
+          const [r, m, pub] = await Promise.all([api.getRestaurant(slug), api.getMenu(slug), pubPromise]);
           if (!alive) return;
           setRestaurant(r);
           setMenu(m);
+          if (pub) setPublicOffers(pub);
         } else {
-          const [qrRes, m] = await Promise.all([
+          const [qrRes, m, pub] = await Promise.all([
             api.openQrSession(slug, {
               table_label: tableLabel,
               qr_token: qrToken,
               customer_name: `Table ${tableLabel} Guest`,
             }),
             api.getMenu(slug),
+            pubPromise,
           ]);
           if (!alive) return;
           setRestaurant(qrRes.restaurant);
           setSession(qrRes.session);
           setSessionOrders(qrRes.orders || []);
           setMenu(m);
+          if (pub) setPublicOffers(pub);
         }
       } catch (e) {
         if (alive) setError(e.message);
@@ -208,14 +214,18 @@ export default function CustomerQRView({ slug, tableLabel = "T01", qrToken = "",
   const symbol = restaurant?.currency_symbol || "₹";
   const subtotal = cart.reduce((s, x) => s + (x.discounted_price || x.price) * x.qty, 0);
   const codeUp = rewardCode.trim().toUpperCase();
-  const discount =
-    codeUp === "ZELVORA10" || codeUp === "ZAICA10"
-      ? Math.min(subtotal * 0.1, 150)
-      : codeUp === "CHEF50"
-      ? Math.min(50, subtotal)
-      : codeUp === "WELCOME5"
-      ? subtotal * 0.05
-      : 0;
+  const matchedCoupon = (publicOffers.coupons || []).find((c) => c.code === codeUp);
+  let discount = 0;
+  if (matchedCoupon && subtotal >= (matchedCoupon.min_order_amount || 0)) {
+    if (matchedCoupon.discount_type === "FLAT") {
+      discount = Math.min(subtotal, Number(matchedCoupon.discount_value || 0));
+    } else {
+      discount = Math.round(subtotal * (Number(matchedCoupon.discount_value || 0) / 100) * 100) / 100;
+      if (matchedCoupon.max_discount > 0) {
+        discount = Math.min(discount, Number(matchedCoupon.max_discount));
+      }
+    }
+  }
   const taxable = Math.max(0, subtotal - discount);
   const tax = taxable * (gstRate / 100);
   const total = taxable + tax;
@@ -656,6 +666,7 @@ export default function CustomerQRView({ slug, tableLabel = "T01", qrToken = "",
             tableLabel={tableLabel}
             customerName={customerName || `Table ${tableLabel}`}
             activeOrder={activeOrder}
+            publicOffers={publicOffers}
             onApplyReward={(code) => {
               setRewardCode(code);
               setTab("menu");
@@ -779,16 +790,58 @@ export default function CustomerQRView({ slug, tableLabel = "T01", qrToken = "",
                 <input placeholder="Allergies, spice preference..." value={notes} onChange={(e) => setNotes(e.target.value)} />
               </label>
               <label className="field-label">
-                Privilege / Arcade Voucher
+                Coupon / Offer Code
                 <div className="promo-input-row">
                   <Tag size={14} />
-                  <input placeholder="CHEF50 / ZELVORA10 / WELCOME5" value={rewardCode} onChange={(e) => setRewardCode(e.target.value)} />
+                  <input
+                    placeholder={(publicOffers.coupons || []).length ? "Enter or pick an offer below" : "Enter coupon code (optional)"}
+                    value={rewardCode}
+                    onChange={(e) => {
+                      setRewardCode(e.target.value.toUpperCase());
+                      setCouponError("");
+                    }}
+                  />
+                  {rewardCode.trim() && (
+                    <button
+                      type="button"
+                      className="btn secondary compact"
+                      onClick={async () => {
+                        try {
+                          const res = await api.validateCoupon(slug, { code: rewardCode.trim(), subtotal });
+                          setCouponError("");
+                          notify(`Coupon ${res.coupon.code} applied (-${money(res.discount, symbol)})`);
+                        } catch (ex) {
+                          setCouponError(ex.message);
+                        }
+                      }}
+                    >
+                      Verify
+                    </button>
+                  )}
                 </div>
               </label>
+              {couponError && <small style={{ color: "var(--error)", display: "block", marginBottom: 6 }}>{couponError}</small>}
+              {(publicOffers.coupons || []).length > 0 && (
+                <div className="dietary-pills" style={{ marginBottom: 10 }}>
+                  {publicOffers.coupons.map((c) => (
+                    <button
+                      key={c.id}
+                      type="button"
+                      className={`filter-pill ${codeUp === c.code ? "active" : ""}`}
+                      onClick={() => {
+                        setRewardCode(c.code);
+                        setCouponError("");
+                      }}
+                    >
+                      {c.code} · {c.discount_type === "FLAT" ? money(c.discount_value, symbol) : `${c.discount_value}%`} off
+                    </button>
+                  ))}
+                </div>
+              )}
 
               <div className="cart-totals">
                 <div><span>Subtotal</span><b>{money(subtotal, symbol)}</b></div>
-                {discount > 0 && <div className="discount-row"><span>Privilege ({codeUp})</span><b>−{money(discount, symbol)}</b></div>}
+                {discount > 0 && <div className="discount-row"><span>Coupon ({codeUp})</span><b>−{money(discount, symbol)}</b></div>}
                 <div><span>GST ({gstRate}%)</span><b>{money(tax, symbol)}</b></div>
                 <div className="grand"><span>Total</span><b>{money(total, symbol)}</b></div>
               </div>
