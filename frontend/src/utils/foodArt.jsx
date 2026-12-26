@@ -161,3 +161,10 @@ export function getDishRating(item) {
   const seed = Number(item?.id || 1) * 7 + (item?.name?.length || 5);
   return (4.6 + ((seed % 4) * 0.1)).toFixed(1);
 }
+
+export function getTimeGreeting(date = new Date()) {
+  const hr = date.getHours();
+  if (hr < 12) return "Good morning";
+  if (hr < 17) return "Good afternoon";
+  return "Good evening";
+}

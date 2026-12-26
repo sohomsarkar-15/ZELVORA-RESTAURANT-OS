@@ -1598,7 +1598,12 @@ MANAGEABLE_STAFF_ROLES = {"MANAGER", "WAITER", "CHEF", "CASHIER", "INVENTORY_MAN
 @app.get("/api/r/{slug}/staff")
 def get_staff(slug: str, actor: AuthActor = Depends(get_current_actor), db: Session = Depends(get_db)):
     r = require_restaurant_access(slug, actor, {"SUPER_ADMIN", "OWNER", "MANAGER", "WAITER"}, db)
-    rows = db.query(StaffAccount).filter_by(restaurant_id=r.id).order_by(StaffAccount.id).all()
+    rows = (
+        db.query(StaffAccount)
+        .filter(StaffAccount.restaurant_id == r.id, StaffAccount.role != "SUPER_ADMIN")
+        .order_by(StaffAccount.id)
+        .all()
+    )
     return [serialize_staff(s) for s in rows]
 
 

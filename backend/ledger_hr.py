@@ -607,7 +607,12 @@ def get_attendance(
     db: Session = Depends(get_db),
 ):
     r = require_restaurant_access(slug, actor, {"SUPER_ADMIN", "OWNER", "MANAGER", "CASHIER"}, db)
-    staff_rows = db.query(StaffAccount).filter_by(restaurant_id=r.id).order_by(StaffAccount.id).all()
+    staff_rows = (
+        db.query(StaffAccount)
+        .filter(StaffAccount.restaurant_id == r.id, StaffAccount.role != "SUPER_ADMIN")
+        .order_by(StaffAccount.id)
+        .all()
+    )
     staff_map = {s.id: s for s in staff_rows}
 
     q = db.query(StaffAttendance).filter_by(restaurant_id=r.id)

@@ -25,7 +25,7 @@ import { api, connectRealtime, money } from "../api";
 import MoveableMenu from "./MoveableMenu";
 import WaitTimeGames from "./WaitTimeGames";
 import DishDetailScreen from "./DishDetailScreen";
-import { CategoryIcon, GourmetDishVisual, DietaryDot, getDishRating } from "../utils/foodArt";
+import { CategoryIcon, GourmetDishVisual, DietaryDot, getDishRating, getTimeGreeting } from "../utils/foodArt";
 
 const AMENITY_TYPES = [
   "Waiter Assistance",
@@ -37,13 +37,6 @@ const AMENITY_TYPES = [
   "Wi-Fi Password",
   "Complaint / Issue",
 ];
-
-function getGreeting() {
-  const hr = new Date().getHours();
-  if (hr < 12) return "Good morning";
-  if (hr < 17) return "Good afternoon";
-  return "Good evening";
-}
 
 export default function CustomerQRView({ slug, tableLabel = "T01", qrToken = "", onExit }) {
   const isTakeaway = tableLabel.toLowerCase() === "takeaway";
@@ -402,7 +395,7 @@ export default function CustomerQRView({ slug, tableLabel = "T01", qrToken = "",
               <div className="greeting-row">
                 <div>
                   <span className="eyebrow">
-                    {getGreeting().toUpperCase()} · {isTakeaway ? "EXPRESS TAKEAWAY" : `TABLE ${tableLabel} SESSION`}
+                    {getTimeGreeting().toUpperCase()} · {isTakeaway ? "EXPRESS TAKEAWAY" : `TABLE ${tableLabel} SESSION`}
                   </span>
                   <h1 className="editorial-headline">Good Food. Extraordinary Moments.</h1>
                 </div>

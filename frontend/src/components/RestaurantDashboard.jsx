@@ -36,7 +36,7 @@ import {
 } from "lucide-react";
 import { api, connectRealtime, money } from "../api";
 import { QrCodeSvg, downloadQrPng } from "../utils/qr";
-import { normalizeDishImageSource } from "../utils/foodArt";
+import { normalizeDishImageSource, getTimeGreeting } from "../utils/foodArt";
 import MoveableMenu from "./MoveableMenu";
 import WaiterConsole from "./WaiterConsole";
 import KitchenConsole from "./KitchenConsole";
@@ -592,10 +592,10 @@ export default function RestaurantDashboard({
           <div className="page-head">
             <div>
               <div className="eyebrow">
-                {role.replaceAll("_", " ")} WORKSPACE · {new Date().toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" }).toUpperCase()}
+                {getTimeGreeting().toUpperCase()} · {role.replaceAll("_", " ")} WORKSPACE · {new Date().toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" }).toUpperCase()}
               </div>
               <h1 className="admin-headline">
-                {page === "Overview" ? `Good evening, ${actor?.name?.split(" ")[0] || "Director"}` : page}
+                {page === "Overview" ? `${getTimeGreeting()}, ${actor?.name?.split(" ")[0] || "Director"}` : page}
               </h1>
               <p>{restaurant.tagline}</p>
             </div>
